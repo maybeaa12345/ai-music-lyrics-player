@@ -1,0 +1,673 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>歌词同步播放器 · KARAOKE</title>
+<style>
+  :root{
+    --cyan:#22d3ee;
+    --violet:#a855f7;
+    --pink:#f472b6;
+    --indigo:#818cf8;
+  }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html, body { height:100%; }
+  body {
+    min-height:100vh; display:flex; align-items:center; justify-content:center;
+    background:#05060f;
+    font-family: -apple-system, "PingFang SC", "Hiragino Sans", "Yu Gothic", "Microsoft YaHei", sans-serif;
+    color:#fff; padding:20px; overflow:hidden; position:relative;
+  }
+
+  /* ===== 霓虹背景光斑 ===== */
+  .bg { position:fixed; inset:0; z-index:-1; overflow:hidden; background:
+        radial-gradient(circle at 50% 0%, #141238 0%, #08081a 55%, #030309 100%); }
+  .blob { position:absolute; border-radius:50%; filter:blur(110px); opacity:.5; mix-blend-mode:screen;
+          animation: drift 18s ease-in-out infinite alternate; }
+  .blob.b1 { width:52vmax; height:52vmax; left:-14vmax; top:-18vmax;
+             background: radial-gradient(circle, rgba(34,211,238,.55), transparent 65%); }
+  .blob.b2 { width:50vmax; height:50vmax; right:-16vmax; bottom:-20vmax; animation-delay:-6s;
+             background: radial-gradient(circle, rgba(168,85,247,.6), transparent 65%); }
+  .blob.b3 { width:36vmax; height:36vmax; left:45%; top:38%; animation-delay:-11s;
+             background: radial-gradient(circle, rgba(244,114,182,.42), transparent 65%); }
+  @keyframes drift {
+    0%   { transform: translate3d(0,0,0) scale(1); }
+    100% { transform: translate3d(6vmax,-4vmax,0) scale(1.12); }
+  }
+
+  /* ===== 毛玻璃主卡片 ===== */
+  .player {
+    width:min(900px, 100%); height:min(90vh, 800px);
+    background: linear-gradient(160deg, rgba(30,27,75,.55), rgba(10,10,28,.68));
+    border:1px solid rgba(255,255,255,.13);
+    border-radius:28px;
+    -webkit-backdrop-filter: blur(26px) saturate(150%); backdrop-filter: blur(26px) saturate(150%);
+    box-shadow:
+      0 30px 90px rgba(0,0,0,.65),
+      0 0 80px rgba(139,92,246,.22),
+      0 0 28px rgba(34,211,238,.12),
+      inset 0 1px 0 rgba(255,255,255,.12);
+    display:flex; flex-direction:column; overflow:hidden; position:relative;
+  }
+  .player::before {
+    content:''; position:absolute; inset:0; pointer-events:none; border-radius:inherit;
+    background: linear-gradient(120deg, rgba(34,211,238,.10), transparent 32%, transparent 68%, rgba(244,114,182,.10));
+  }
+
+  .header { padding:24px 32px 12px; flex-shrink:0; display:flex; align-items:flex-start; justify-content:space-between; gap:12px; position:relative; z-index:1; }
+  .title {
+    font-size:22px; font-weight:700; letter-spacing:.5px;
+    background: linear-gradient(90deg,#67e8f9,#c084fc 55%,#f9a8d4);
+    -webkit-background-clip:text; background-clip:text; color:transparent;
+    filter: drop-shadow(0 0 12px rgba(168,85,247,.55));
+  }
+  .artist { font-size:13px; color:rgba(255,255,255,.45); margin-top:5px; }
+  .header-right { display:flex; align-items:center; gap:8px; flex-shrink:0; }
+  .badge {
+    padding:5px 12px; border-radius:999px; font-size:11px; letter-spacing:1.5px; font-weight:600;
+    color:#a5f3fc; border:1px solid rgba(34,211,238,.45); background:rgba(34,211,238,.08);
+    box-shadow:0 0 14px rgba(34,211,238,.25), inset 0 0 10px rgba(34,211,238,.08);
+  }
+  .chip {
+    padding:6px 12px; border-radius:999px; cursor:pointer; font-size:12px; font-weight:600;
+    color:#e9d5ff; border:1px solid rgba(168,85,247,.5); background:rgba(168,85,247,.14);
+    box-shadow:0 0 14px rgba(168,85,247,.25); transition: all .2s;
+  }
+  .chip:hover { background:rgba(168,85,247,.26); box-shadow:0 0 20px rgba(168,85,247,.45); }
+  .chip.off { opacity:.45; box-shadow:none; }
+
+  /* ===== 歌词区域 ===== */
+  .lyrics-viewport {
+    position:relative; flex:1; overflow-y:auto; padding:0 24px;
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 14%, #000 86%, transparent 100%);
+    mask-image: linear-gradient(to bottom, transparent 0%, #000 14%, #000 86%, transparent 100%);
+    scrollbar-width:none;
+  }
+  .lyrics-viewport::-webkit-scrollbar { display:none; }
+  .lyrics-list { display:flex; flex-direction:column; }
+
+  .line {
+    margin:4px 0; padding:10px 18px; border-radius:18px;
+    text-align:center; cursor:pointer; border:1px solid transparent;
+    transform: scale(.97);
+    transition: background .35s, box-shadow .35s, border-color .35s, transform .35s;
+    will-change: transform;
+  }
+  .line:hover { background: rgba(255,255,255,.04); }
+  .line.active {
+    background: linear-gradient(135deg, rgba(34,211,238,.10), rgba(168,85,247,.16) 50%, rgba(244,114,182,.10));
+    border-color: rgba(168,85,247,.38);
+    box-shadow: 0 0 26px rgba(139,92,246,.28), inset 0 0 26px rgba(139,92,246,.10);
+    transform: scale(1.03);
+  }
+  .orig { font-size:22px; font-weight:600; line-height:1.5; letter-spacing:.3px; }
+  .line.active .orig { filter: drop-shadow(0 0 14px rgba(139,92,246,.45)); }
+
+  /* 逐词卡拉 OK：底层暗字 + 上层渐变填充字 */
+  .word { position:relative; display:inline-block; white-space:pre; --p: 0%; }
+  .word .base { color: rgba(255,255,255,.32); transition: color .3s; }
+  .line.past  .word .base { color: rgba(255,255,255,.5); }
+  .line.active .word .base { color: rgba(255,255,255,.28); }
+
+  .word .fill {
+    position:absolute; left:0; top:0; white-space:pre; pointer-events:none;
+    background: linear-gradient(90deg, #67e8f9 0%, #c084fc 55%, #f472b6 100%);
+    -webkit-background-clip:text; background-clip:text; color:transparent;
+    clip-path: inset(0 calc(100% - var(--p)) 0 0);
+    filter: drop-shadow(0 0 8px rgba(167,139,250,.9)) drop-shadow(0 0 18px rgba(244,114,182,.45));
+    opacity:0; transition: opacity .3s;
+  }
+  .line.past   .word .fill { opacity:.5; }
+  .line.active .word .fill { opacity:1; }
+
+  /* 中文翻译 */
+  .trans {
+    margin-top:4px; font-size:14px; font-weight:400; letter-spacing:.6px;
+    color: rgba(199,210,254,.5); transition: color .3s, text-shadow .3s;
+  }
+  .line.active .trans { color:#f5d0fe; text-shadow:0 0 14px rgba(244,114,182,.55); }
+  .line.past .trans { color: rgba(199,210,254,.62); }
+  body.no-trans .trans { display:none; }
+
+  /* ===== 底部译文条 ===== */
+  .subtitle-bar {
+    flex-shrink:0; min-height:46px; padding:8px 32px;
+    display:flex; align-items:center; justify-content:center;
+    font-size:15px; letter-spacing:.5px; color:#e9d5ff; text-align:center; white-space:pre-line;
+    background: linear-gradient(90deg, rgba(34,211,238,.06), rgba(168,85,247,.10), rgba(244,114,182,.06));
+    border-top:1px solid rgba(255,255,255,.06);
+    text-shadow:0 0 12px rgba(168,85,247,.45);
+    transition: opacity .2s; position:relative; z-index:1;
+  }
+  .subtitle-bar:empty { opacity:0; }
+
+  /* ===== 控制栏 ===== */
+  .controls {
+    flex-shrink:0; padding:16px 32px 24px;
+    display:flex; align-items:center; gap:16px;
+    border-top:1px solid rgba(255,255,255,.07);
+    background: rgba(0,0,0,.18); position:relative; z-index:1;
+  }
+  .play-btn {
+    width:50px; height:50px; border-radius:50%; border:none; cursor:pointer;
+    background: linear-gradient(135deg, #22d3ee, #a855f7 55%, #f472b6);
+    color:#fff; font-size:18px;
+    display:flex; align-items:center; justify-content:center; flex-shrink:0;
+    box-shadow: 0 8px 26px rgba(168,85,247,.5), 0 0 22px rgba(34,211,238,.45);
+    transition: transform .15s, box-shadow .15s;
+  }
+  .play-btn:hover { transform:scale(1.07); box-shadow: 0 10px 30px rgba(168,85,247,.65), 0 0 30px rgba(34,211,238,.6); }
+  .play-btn:active { transform:scale(.95); }
+  .progress-wrap { flex:1; display:flex; align-items:center; gap:12px; min-width:0; }
+  .time { font-size:12px; color:rgba(255,255,255,.5);
+          font-variant-numeric:tabular-nums; width:40px; text-align:center; flex-shrink:0; }
+  input[type=range] {
+    flex:1; min-width:0; -webkit-appearance:none; appearance:none;
+    height:5px; border-radius:3px;
+    background: linear-gradient(90deg, var(--cyan) 0%, var(--violet) var(--val,0%), rgba(255,255,255,.14) var(--val,0%));
+    outline:none; cursor:pointer;
+  }
+  input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance:none; width:15px; height:15px; border-radius:50%;
+    background:#fff; box-shadow:0 0 12px rgba(34,211,238,.95), 0 0 22px rgba(168,85,247,.7);
+    cursor:pointer; transition: transform .15s;
+  }
+  input[type=range]::-webkit-slider-thumb:hover { transform:scale(1.15); }
+  input[type=range]::-moz-range-thumb {
+    width:15px; height:15px; border:none; border-radius:50%;
+    background:#fff; box-shadow:0 0 12px rgba(34,211,238,.95), 0 0 22px rgba(168,85,247,.7);
+    cursor:pointer;
+  }
+
+  @media (max-width: 560px){
+    body { padding:10px; }
+    .header { padding:18px 20px 8px; }
+    .lyrics-viewport { padding:0 12px; }
+    .orig { font-size:18px; }
+    .controls { padding:12px 18px 18px; gap:12px; }
+    .badge { display:none; }
+  }
+</style>
+</head>
+<body>
+<div class="bg"><div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div></div>
+
+<div class="player">
+  <div class="header">
+    <div>
+      <div class="title" id="title">未命名歌曲</div>
+      <div class="artist" id="artist">未知艺术家</div>
+    </div>
+    <div class="header-right">
+      <span class="badge">♪ KARAOKE</span>
+      <button class="chip" id="transBtn" title="显示 / 隐藏中文翻译">译</button>
+    </div>
+  </div>
+  <div class="lyrics-viewport" id="viewport">
+    <div class="lyrics-list" id="list"></div>
+  </div>
+  <div class="subtitle-bar" id="subtitle"></div>
+  <div class="controls">
+    <button class="play-btn" id="playBtn">▶</button>
+    <div class="progress-wrap">
+      <span class="time" id="curTime">0:00</span>
+      <input type="range" id="progress" min="0" max="100" value="0" step="0.1">
+      <span class="time" id="durTime">0:00</span>
+    </div>
+  </div>
+  <audio id="audio" preload="metadata"></audio>
+</div>
+
+<script>
+const CONFIG = {
+  audio: encodeURI('《孤独の叫び》随性的菠萝包冰沙-流行.wav'),
+  title: '孤独の叫び',
+  artist: '随性的菠萝包冰沙',
+  lrcText: `[00:02.30]<00:02.30>i'm <00:02.64>calling <00:03.40>your <00:03.72>name
+[00:06.52]<00:06.52>into <00:07.00>the <00:07.42>silence
+[00:08.98]<00:08.98>i'm <00:09.62>calling <00:10.30>your <00:10.74>name
+[00:12.90]<00:12.90>but <00:13.36>no <00:13.80>one <00:14.18>answers
+[00:28.30]<00:28.30>廃<00:29.22>墟<00:29.38>の<00:29.83>縁<00:30.28>に<00:30.80>立<00:31.26>ち
+[00:32.46]<00:32.46>最<00:32.53>後<00:32.60>の<00:33.03>灯<00:33.46>が<00:33.76>消<00:34.32>え<00:34.63>る
+[00:34.94]<00:34.94>風<00:35.82>が<00:36.06>空<00:36.40>の<00:36.78>街<00:37.08>を<00:37.90>抜<00:37.90>け
+[00:38.96]<00:38.96>誰<00:39.22>か<00:39.56>が<00:40.02>低<00:40.26>く<00:40.76>咽<00:41.26>ぶ
+[00:41.66]<00:41.66>褪<00:42.16>せ<00:42.66>た<00:42.92>誓<00:43.12>い<00:43.32>を<00:43.88>握<00:44.16>り<00:44.44>し<00:44.72>め
+[00:45.62]<00:45.62>指<00:45.62>先<00:46.08>が<00:46.40>血<00:46.64>を<00:47.26>滲<00:47.30>ま<00:47.94>せ
+[00:48.58]<00:48.58>こ<00:49.09>の<00:49.51>宿<00:49.92>命<00:50.34>の<00:50.95>鎖<00:51.56>は
+[00:52.68]<00:52.68>少<00:52.88>し<00:53.26>も<00:53.52>緩<00:53.78>ま<00:55.20>な<00:56.08>い
+[00:56.62]<00:56.62>they <00:57.32>say <00:57.96>this <00:58.40>is <00:58.70>fate
+[00:59.02]<00:59.02>bow <00:59.46>your <00:59.76>head <00:59.94>and <01:00.16>don't <01:00.34>you <01:00.50>fight
+[01:00.92]<01:00.92>but <01:01.46>i <01:01.84>hear <01:02.08>a <01:02.30>voice <01:02.62>inside
+[01:03.64]<01:03.64>it's <01:03.82>burning
+[01:07.80]<01:07.80>it's <01:08.60>rising
+[01:10.32]<01:10.32>i'm <01:10.82>calling <01:11.72>your <01:12.24>name
+[01:13.36]<01:13.36>in <01:13.84>the <01:14.20>empty <01:14.92>wilderness
+[01:17.08]<01:17.08>i'm <01:17.88>calling <01:18.62>your <01:19.14>name
+[01:20.38]<01:20.38>with <01:20.70>a <01:21.06>throat <01:21.42>of <01:21.80>broken <01:22.32>glass
+[01:23.38]<01:23.38>even <01:24.06>if <01:24.32>the <01:24.62>world <01:24.98>asks <01:25.34>me <01:25.72>to <01:26.26>yield
+[01:26.60]<01:26.60>i'll <01:27.12>scream <01:27.34>until <01:27.74>the <01:27.98>heavens <01:28.52>split <01:29.04>and <01:29.52>peel
+[01:30.04]<01:30.04>call <01:30.82>out <01:31.00>your <01:31.20>name
+[01:32.20]<01:32.20>even <01:32.80>if <01:33.38>i'm <01:33.58>the <01:33.82>only <01:34.60>one
+[01:36.68]<01:36.68>left <01:37.40>in <01:37.84>this <01:38.20>night
+[01:50.56]<01:50.56>焦<01:51.06>土<01:51.56>の<01:51.98>街<01:52.32>を<01:53.00>歩<01:53.20>き
+[01:53.92]<01:53.92>足<01:54.42>跡<01:54.92>が<01:55.18>砂<01:55.68>に<01:56.12>埋<01:56.52>も<01:56.82>れ
+[01:57.50]<01:57.50>一<01:58.50>歩<01:58.50>一<01:59.40>歩<01:59.40>が<01:59.96>踏<02:00.36>む
+[02:01.00]<02:01.00>記<02:01.50>憶<02:01.64>の<02:02.14>残<02:02.64>骸
+[02:04.54]<02:04.54>諦<02:05.12>め<02:05.50>よ<02:05.79>う<02:06.08>と<02:06.51>思<02:06.94>っ<02:07.25>た
+[02:07.56]<02:07.56>深<02:08.28>海<02:08.60>に<02:08.94>沈<02:09.42>も<02:09.63>う<02:09.84>と<02:10.34>し<02:10.64>た
+[02:10.94]<02:10.94>で<02:11.41>も<02:11.88>あ<02:12.09>の<02:12.30>光<02:12.80>が
+[02:14.42]<02:14.42>胸<02:14.82>に<02:15.14>ま<02:15.43>だ<02:15.72>刺<02:16.00>さ<02:16.60>っ<02:16.97>て<02:17.33>る
+[02:18.46]<02:18.46>they <02:19.28>say <02:20.10>this <02:20.68>is <02:20.98>fate
+[02:21.36]<02:21.36>resign <02:22.22>and <02:22.44>don't <02:22.62>you <02:22.88>wait
+[02:23.22]<02:23.22>but <02:23.56>the <02:23.80>embers <02:24.40>in <02:24.84>my <02:25.32>veins
+[02:25.58]<02:25.58>won't <02:25.82>grow <02:26.06>cold
+[02:29.20]<02:29.20>won't <02:29.28>grow <02:29.80>faint
+[02:32.06]<02:32.06>i'm <02:33.06>calling <02:34.06>your <02:34.46>name
+[02:35.66]<02:35.66>in <02:36.12>the <02:36.48>empty <02:37.24>wilderness
+[02:39.02]<02:39.02>i'm <02:40.02>calling <02:40.90>your <02:41.38>name
+[02:42.58]<02:42.58>with <02:43.00>a <02:43.52>throat <02:43.72>of <02:44.08>broken <02:44.60>glass
+[02:45.70]<02:45.70>even <02:46.34>if <02:46.60>the <02:46.84>world <02:47.28>asks <02:47.60>me <02:48.00>to <02:48.52>yield
+[02:48.90]<02:48.90>i'll <02:49.46>scream <02:49.64>until <02:50.02>the <02:50.28>heavens <02:50.80>split <02:51.26>and <02:51.88>peel
+[02:52.26]<02:52.26>call <02:53.08>out <02:53.30>your <02:53.48>name
+[02:54.50]<02:54.50>even <02:55.14>if <02:55.68>i'm <02:55.86>the <02:56.10>only <02:56.84>one
+[02:58.52]<02:58.52>left <02:59.56>in <03:00.14>this <03:00.46>night
+[03:05.72]<03:05.72>if <03:06.06>loneliness <03:07.74>is <03:08.07>my <03:08.41>destiny
+[03:09.34]<03:09.34>i'll <03:09.92>turn <03:10.51>this <03:11.09>road <03:11.68>into <03:12.26>a <03:12.41>song
+[03:13.30]<03:13.30>if <03:13.82>i <03:14.10>fall <03:14.60>before <03:15.50>the <03:16.00>dawn
+[03:16.56]<03:16.56>let <03:17.26>my <03:17.50>voice <03:18.48>carry <03:19.30>on
+[03:27.02]<03:27.02>i'm <03:28.02>calling <03:29.02>your <03:29.28>name
+[03:30.60]<03:30.60>in <03:30.96>the <03:31.32>empty <03:32.10>wilderness
+[03:33.86]<03:33.86>i'm <03:34.84>calling <03:35.78>your <03:36.34>name
+[03:37.44]<03:37.44>with <03:37.84>a <03:38.22>throat <03:38.68>of <03:38.96>broken <03:39.46>glass
+[03:40.56]<03:40.56>even <03:41.18>if <03:41.48>the <03:41.64>world <03:42.14>asks <03:42.50>me <03:42.86>to <03:43.38>yield
+[03:43.80]<03:43.80>i'll <03:44.30>scream <03:44.50>until <03:44.88>the <03:45.14>heavens <03:45.68>split <03:46.18>and <03:46.78>peel
+[03:47.14]<03:47.14>call <03:47.92>out <03:48.16>your <03:48.36>name
+[03:49.34]<03:49.34>even <03:50.00>if <03:50.52>i'm <03:50.72>the <03:50.98>only <03:51.64>one
+[03:53.88]<03:53.88>left <03:54.52>in <03:55.00>this <03:55.46>night
+[04:01.14]<04:01.14>i'm <04:02.34>calling <04:03.14>your <04:04.08>name
+[04:05.70]<04:05.70>into <04:06.84>the <04:07.26>silence
+[04:08.30]<04:08.30>i'm <04:09.20>calling <04:10.08>your <04:10.58>name
+[04:12.38]<04:12.38>and <04:13.02>maybe <04:13.52>you'll <04:14.12>answer`,
+  lrcUrl: encodeURI('孤独の叫び.enhanced.lrc'),
+  srtUrl: encodeURI('孤独の叫び.srt'),
+  // 逐词高亮速度：数字越大越慢（1 = 默认，0.8 更快，1.3 更慢，1.6 很慢）
+  karaokeSpeed: 1.5,
+};
+
+/* ===== 中文翻译对照表（英语 / 日语 → 中文） ===== */
+const TRANSLATIONS = {
+  "i'm calling your name": "我呼唤着你的名字",
+  "into the silence": "向着这片寂静",
+  "but no one answers": "却无人回应",
+
+  "廃墟の縁に立ち": "伫立于废墟的边缘",
+  "最後の灯が消える": "最后一盏灯熄灭了",
+  "風が空の街を抜け": "风穿过空无一人的街道",
+  "誰かが低く咽ぶ": "有人在低声呜咽",
+  "褪せた誓いを握りしめ": "紧握着褪色的誓言",
+  "指先が血を滲ませ": "指尖渗出血迹",
+  "この宿命の鎖は": "这宿命的锁链",
+  "少しも緩まない": "丝毫也不曾松动",
+
+  "they say this is fate": "他们说这就是命运",
+  "bow your head and don't you fight": "低下头吧 不要反抗",
+  "but i hear a voice inside": "但我听见内心有个声音",
+  "it's burning": "在燃烧",
+  "it's rising": "在升腾",
+
+  "in the empty wilderness": "在这空旷的荒野",
+  "with a throat of broken glass": "以碎裂玻璃般的咽喉",
+  "even if the world asks me to yield": "即使全世界都劝我屈服",
+  "i'll scream until the heavens split and peel": "我也要嘶吼到苍穹裂开剥落",
+  "call out your name": "呼喊你的名字",
+  "even if i'm the only one": "即使只剩我一人",
+  "left in this night": "留在这夜色之中",
+
+  "焦土の街を歩き": "行走在焦土之上的街道",
+  "足跡が砂に埋もれ": "足迹被风沙掩埋",
+  "一歩一歩が踏む": "一步一步地踏下",
+  "記憶の残骸": "记忆的残骸",
+  "諦めようと思った": "曾想过就此放弃",
+  "深海に沈もうとした": "曾想沉入深海",
+  "でもあの光が": "可是那道光",
+  "胸にまだ刺さってる": "依然刺在胸口",
+
+  "resign and don't you wait": "认命吧 别再等待",
+  "but the embers in my veins": "但我血脉中的余烬",
+  "won't grow cold": "不会冷却",
+  "won't grow faint": "不会黯淡",
+
+  "if loneliness is my destiny": "若孤独是我的宿命",
+  "i'll turn this road into a song": "我便把这条路化作歌",
+  "孤独が運命ならば": "若孤独是命运的话",
+  "この道を詩に変える": "便让这条路化作诗篇",
+  "if i fall before the dawn": "若我在黎明前倒下",
+  "let my voice carry on": "愿我的声音继续传唱",
+
+  "and maybe you'll answer": "也许你会回应",
+};
+
+const $ = id => document.getElementById(id);
+const audio = $('audio'), listEl = $('list'), viewport = $('viewport');
+const subtitleEl = $('subtitle'), playBtn = $('playBtn'), transBtn = $('transBtn');
+const progressEl = $('progress'), curTimeEl = $('curTime'), durTimeEl = $('durTime');
+
+let lines = [];
+let lineWords = [];          // lineWords[i] = [{el, start, end}, ...]
+let activeIdx = -1, rafId = null, isDragging = false;
+
+function normKey(s) {
+  return (s || '').replace(/[’‘]/g, "'").replace(/\s+/g, ' ').trim().toLowerCase();
+}
+function translate(text) {
+  const k = normKey(text);
+  return TRANSLATIONS[k] || '';
+}
+
+function parseLRC(text) {
+  const out = [];
+  const timeRe = /\[(\d{1,2}):(\d{1,2})(?:[.:](\d{1,3}))?\]/g;
+  const wordTimeRe = /<(\d{1,2}):(\d{1,2})(?:[.:](\d{1,3}))?>/g;
+  let title = '', artist = '';
+  const toSec = (m) => (+m[1]) * 60 + (+m[2]) + (m[3] ? +(m[3].padEnd(3, '0')) / 1000 : 0);
+  text.split(/\r?\n/).forEach(raw => {
+    if (!raw.trim()) return;
+    const meta = raw.match(/^\[(ti|ar|al|by):(.*)\]$/);
+    if (meta) {
+      if (meta[1] === 'ti') title = meta[2].trim();
+      if (meta[1] === 'ar') artist = meta[2].trim();
+      return;
+    }
+    const matches = [...raw.matchAll(timeRe)];
+    if (!matches.length) return;
+    const contentWithTags = raw.replace(timeRe, '').trim();
+    const cleanText = contentWithTags.replace(wordTimeRe, '').replace(/\s+/g, ' ').trim();
+
+    // 增强 LRC：解析 <mm:ss.xx> 词级时间戳
+    let wordTimes = null;
+    const wt = [...contentWithTags.matchAll(wordTimeRe)];
+    if (wt.length) {
+      wordTimes = [];
+      for (let k = 0; k < wt.length; k++) {
+        const m = wt[k];
+        const s = m.index + m[0].length;
+        const e = k + 1 < wt.length ? wt[k + 1].index : contentWithTags.length;
+        const slice = contentWithTags.slice(s, e);
+        const txt = slice.trim();
+        if (!txt) continue;
+        wordTimes.push({ time: toSec(m), text: txt, spaceAfter: /\s$/.test(slice) || /^\s/.test(contentWithTags.slice(e, e + 1)) });
+      }
+      if (!wordTimes.length) wordTimes = null;
+    }
+
+    matches.forEach(m => {
+      out.push({ time: toSec(m), text: cleanText, wordTimes });
+    });
+  });
+  out.sort((a, b) => a.time - b.time);
+  return { lines: out, title, artist };
+}
+
+async function loadText(embedded, url) {
+  if (embedded && embedded.trim()) return embedded;
+  try {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error(r.status);
+    return await r.text();
+  } catch (e) {
+    console.warn(`加载 ${url} 失败（若是双击打开，请改用 CONFIG 内嵌）：`, e.message);
+    return null;
+  }
+}
+
+/* ===== 分词 & 逐词时间轴（按字数比例插值） ===== */
+function tokenize(text) {
+  if (!text) return [];
+  const hasCJK = /[぀-ヿ㐀-鿿]/.test(text);
+  let parts;
+  if (hasCJK && window.Intl && Intl.Segmenter) {
+    const seg = new Intl.Segmenter('ja', { granularity: 'word' });
+    parts = [...seg.segment(text)].map(s => s.segment);
+  } else if (hasCJK) {
+    parts = Array.from(text);
+  } else {
+    parts = text.split(/(\s+)/).filter(Boolean);
+  }
+  return parts.map(p => ({ text: p, space: /^\s+$/.test(p) }));
+}
+
+function charWeight(ch) {
+  return /[぀-ヿ一-鿿가-힯]/.test(ch) ? 1 : 0.45;
+}
+function textWeight(text) {
+  let w = 0;
+  for (const ch of text) if (!/\s/.test(ch)) w += charWeight(ch);
+  return w;
+}
+
+function prepareLines() {
+  lines.forEach((l, i) => {
+    l.text = l.text || '♪';
+    const gap = i + 1 < lines.length ? lines[i + 1].time - l.time : 8;
+    const maxDur = Math.min(Math.max(gap, 0.6), 8);
+
+    if (l.wordTimes && l.wordTimes.length) {
+      // 有词级时间戳：直接使用真实时间
+      const toks = [];
+      l.wordTimes.forEach((w, k) => {
+        toks.push({ text: w.text, space: false, start: Math.max(l.time, w.time) });
+        if (w.spaceAfter && k < l.wordTimes.length - 1) toks.push({ text: ' ', space: true });
+      });
+      const wordToks = toks.filter(t => !t.space);
+      wordToks.forEach((tk, k) => {
+        if (k + 1 < wordToks.length) tk.end = Math.max(tk.start + 0.05, wordToks[k + 1].start);
+        else tk.end = Math.max(tk.start + 0.3, Math.min(l.time + maxDur, tk.start + Math.max(0.4, textWeight(tk.text) * 0.5)));
+      });
+      l.tokens = toks;
+      l.timed = true;
+    } else {
+      l.tokens = tokenize(l.text);
+      l.totalWeight = l.tokens.reduce((s, tk) => s + (tk.space ? 0 : textWeight(tk.text)), 0) || 1;
+      const speed = CONFIG.karaokeSpeed || 1;
+      l.singDur = Math.min(maxDur, Math.max(0.8, l.totalWeight * 0.5 * speed));
+      l.timed = false;
+    }
+  });
+}
+
+function renderLines() {
+  listEl.innerHTML = '';
+  lineWords = [];
+  lines.forEach((l, i) => {
+    const div = document.createElement('div');
+    div.className = 'line';
+    div.dataset.idx = i;
+    div.dataset.time = l.time;
+
+    const orig = document.createElement('div');
+    orig.className = 'orig';
+
+    const words = [];
+    const total = l.totalWeight;
+    let acc = 0;
+    l.tokens.forEach(tk => {
+      if (tk.space) { orig.appendChild(document.createTextNode(tk.text)); return; }
+      let start, end;
+      if (l.timed) {
+        start = tk.start; end = tk.end;
+      } else {
+        const tkW = textWeight(tk.text);
+        start = l.time + (acc / total) * l.singDur;
+        acc += tkW;
+        end = l.time + (acc / total) * l.singDur;
+      }
+
+      const span = document.createElement('span');
+      span.className = 'word';
+      const base = document.createElement('span');
+      base.className = 'base';
+      base.textContent = tk.text;
+      const fill = document.createElement('span');
+      fill.className = 'fill';
+      fill.textContent = tk.text;
+      fill.setAttribute('aria-hidden', 'true');
+      span.append(base, fill);
+      orig.appendChild(span);
+      words.push({ el: span, start, end });
+    });
+    div.appendChild(orig);
+
+    const tr = translate(l.text);
+    l.trans = tr;
+    if (tr) {
+      const t = document.createElement('div');
+      t.className = 'trans';
+      t.textContent = tr;
+      div.appendChild(t);
+    }
+
+    listEl.appendChild(div);
+    lineWords.push(words);
+  });
+}
+
+/* ===== 卡拉 OK 更新 ===== */
+function updateLines(t) {
+  let idx = -1;
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].time <= t) idx = i; else break;
+  }
+  if (idx !== activeIdx) {
+    activeIdx = idx;
+    const items = listEl.children;
+    for (let i = 0; i < items.length; i++) {
+      items[i].classList.toggle('active', i === idx);
+      items[i].classList.toggle('past', i < idx);
+    }
+    lineWords.forEach((words, li) => {
+      if (li < idx) words.forEach(w => w.el.style.setProperty('--p', '100%'));
+      else if (li > idx) words.forEach(w => w.el.style.setProperty('--p', '0%'));
+    });
+    if (idx >= 0 && items[idx]) {
+      scrollToLine(items[idx]);
+      subtitleEl.textContent = lines[idx].trans || lines[idx].text;
+    } else {
+      subtitleEl.textContent = '';
+    }
+  }
+  if (idx < 0) return;
+  const words = lineWords[idx];
+  if (!words) return;
+  for (const w of words) {
+    let p;
+    if (t >= w.end) p = 100;
+    else if (t <= w.start) p = 0;
+    else p = ((t - w.start) / (w.end - w.start)) * 100;
+    w.el.style.setProperty('--p', p.toFixed(1) + '%');
+  }
+}
+
+function scrollToLine(el) {
+  const r  = el.getBoundingClientRect();
+  const vr = viewport.getBoundingClientRect();
+  const top = viewport.scrollTop + (r.top - vr.top) - vr.height / 2 + r.height / 2;
+  viewport.scrollTo({ top, behavior: 'smooth' });
+}
+
+function layoutPadding() {
+  const h = viewport.clientHeight;
+  listEl.style.paddingTop    = (h / 2 - 24) + 'px';
+  listEl.style.paddingBottom = (h / 2 - 24) + 'px';
+}
+
+function fmt(sec) {
+  if (!isFinite(sec) || sec < 0) return '0:00';
+  const m = Math.floor(sec / 60), s = Math.floor(sec % 60);
+  return `${m}:${s.toString().padStart(2, '0')}`;
+}
+
+function updateProgressUI(t) {
+  if (!isDragging && isFinite(audio.duration) && audio.duration > 0) {
+    progressEl.value = (t / audio.duration) * 100;
+  }
+  progressEl.style.setProperty('--val', progressEl.value + '%');
+  curTimeEl.textContent = fmt(t);
+}
+
+function startTick() {
+  cancelAnimationFrame(rafId);
+  const loop = () => {
+    if (audio.paused) return;
+    updateLines(audio.currentTime);
+    updateProgressUI(audio.currentTime);
+    rafId = requestAnimationFrame(loop);
+  };
+  rafId = requestAnimationFrame(loop);
+}
+
+async function init() {
+  audio.src = CONFIG.audio;
+  $('title').textContent = CONFIG.title;
+  $('artist').textContent = CONFIG.artist;
+
+  const lrcText = await loadText(CONFIG.lrcText, CONFIG.lrcUrl);
+  if (lrcText) {
+    const parsed = parseLRC(lrcText);
+    lines = parsed.lines;
+    if (parsed.title)  $('title').textContent  = parsed.title;
+    if (parsed.artist) $('artist').textContent = parsed.artist;
+    prepareLines();
+    renderLines();
+    updateLines(0);
+  } else {
+    listEl.innerHTML = '<div class="line" style="opacity:.4">未加载到 LRC</div>';
+  }
+
+  layoutPadding();
+  window.addEventListener('resize', layoutPadding);
+
+  audio.addEventListener('loadedmetadata', () => durTimeEl.textContent = fmt(audio.duration));
+  audio.addEventListener('timeupdate', () => {
+    if (isDragging) return;
+    updateProgressUI(audio.currentTime);
+    updateLines(audio.currentTime);
+  });
+  audio.addEventListener('seeked', () => updateLines(audio.currentTime));
+  audio.addEventListener('ended', () => { playBtn.textContent = '▶'; cancelAnimationFrame(rafId); });
+  audio.addEventListener('play',  () => { playBtn.textContent = '❚❚'; startTick(); });
+  audio.addEventListener('pause', () => { playBtn.textContent = '▶'; cancelAnimationFrame(rafId); });
+
+  playBtn.addEventListener('click', () => audio.paused ? audio.play() : audio.pause());
+
+  transBtn.addEventListener('click', () => {
+    const off = document.body.classList.toggle('no-trans');
+    transBtn.classList.toggle('off', off);
+  });
+
+  progressEl.addEventListener('input', () => {
+    isDragging = true;
+    progressEl.style.setProperty('--val', progressEl.value + '%');
+    if (isFinite(audio.duration))
+      curTimeEl.textContent = fmt((progressEl.value / 100) * audio.duration);
+  });
+  progressEl.addEventListener('change', () => {
+    if (isFinite(audio.duration)) {
+      audio.currentTime = (progressEl.value / 100) * audio.duration;
+      updateLines(audio.currentTime);
+    }
+    isDragging = false;
+  });
+
+  listEl.addEventListener('click', e => {
+    const el = e.target.closest('.line');
+    if (!el || el.dataset.time === undefined) return;
+    audio.currentTime = +el.dataset.time;
+    if (audio.paused) audio.play();
+  });
+}
+
+init();
+</script>
+</body>
+</html>
